@@ -52,9 +52,9 @@
                                 {{-- Deposit: unpaid → pay now (same request, fresh Moyasar page);
                                      otherwise its payment stage. --}}
                                 <span x-show="o.payment_status" class="flex items-center justify-between" style="gap: 8px; margin-top: 4px;">
-                                    <span class="{{ $fa }}" style="font-size: 12.5px; font-weight: 500;"
-                                          :style="o.payment_status === 'awaiting_deposit' ? 'color: #B45309;' : 'color: #2E7D4F;'"
-                                          x-text="o.payment_status_label"></span>
+                                    {{-- Unpaid: the status chip already reads "awaiting deposit". --}}
+                                    <span class="{{ $fa }}" style="font-size: 12.5px; font-weight: 500; color: #2E7D4F;"
+                                          x-text="o.payment_status === 'awaiting_deposit' ? '' : o.payment_status_label"></span>
                                     <button type="button" x-show="o.payment_status === 'awaiting_deposit'" @click="payOccasion(o)"
                                             :disabled="payingId === o.id"
                                             class="calm-press shrink-0 inline-flex items-center font-bold text-white {{ $fa }}"

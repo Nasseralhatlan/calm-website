@@ -35,7 +35,9 @@ class OccasionRequestResource extends JsonResource
             'occasion_type' => $this->occasion_type,
             'details' => $this->details ?? [],
             'status' => $this->status?->value,
-            'status_label' => $this->status?->label($ar),
+            // An unpaid request isn't processed (paid service), so it doesn't
+            // read as "New" to the guest — it reads as awaiting its deposit.
+            'status_label' => $awaiting ? $this->payment_status->label($ar) : $this->status?->label($ar),
             'color_theme' => $this->color_theme,
             'event_date' => $this->event_date?->toDateString(),
             'items' => $this->items ?? [],

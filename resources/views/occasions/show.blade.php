@@ -472,10 +472,12 @@
 <script>
     function calmOccasionFlow(cfg) {
         const AR = cfg.isRtl;
-        // Parked flow: survives the login modal's reload and the round trip to
-        // Moyasar (browser back). `created` makes "pay again" reuse the request.
+        // Parked flow — ONE use only: survives the login modal's reload when a
+        // signed-out guest taps Pay, so the pay resumes right after sign-in.
+        // Any other visit starts fresh; an unfinished request is simply
+        // ignored here (it stays in My orders, payable from there).
         const STASH = 'calm:occasion:flow';
-        const CREATED = 'calm:occasion:created';
+        const RESUME_MS = 10 * 60 * 1000;
         const STAGE_MS = 1100;
         const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
@@ -522,19 +524,16 @@
 
             init() {
                 window.calmTrackOnce?.('occasion', 'start');
-                try { this.created = JSON.parse(sessionStorage.getItem(CREATED) || 'null'); } catch (e) { this.created = null; }
+                let s = null;
+                try { s = JSON.parse(sessionStorage.getItem(STASH) || 'null'); } catch (e) { s = null; }
+                sessionStorage.removeItem(STASH); // one use, whatever happens next
+                sessionStorage.removeItem('calm:occasion:created'); // legacy key
 
-                const stashed = sessionStorage.getItem(STASH);
-                if (stashed) {
-                    try {
-                        const s = JSON.parse(stashed);
-                        Object.assign(this, s, { submitting: false, error: '', sheet: null });
-                        // Back from the login modal with a pay pending → finish it.
-                        if (s.payPending && cfg.authed) {
-                            sessionStorage.setItem(STASH, this.snapshot());
-                            this.$nextTick(() => this.pay());
-                        }
-                    } catch (e) { sessionStorage.removeItem(STASH); }
+                if (s && s.payPending && cfg.authed && Date.now() - (s.at || 0) < RESUME_MS) {
+                    // Just signed in from the Pay step → land back there and pay.
+                    delete s.payPending; delete s.at;
+                    Object.assign(this, s, { phase: 'deposit', submitting: false, error: '', sheet: null });
+                    this.$nextTick(() => this.pay());
                 } else {
                     // Deep link: /occasions?type=birthday opens that occasion.
                     const t = new URLSearchParams(location.search).get('type');
@@ -690,7 +689,7 @@
 
                 // Signed out: park the flow, sign in, resume here on reload.
                 if (!cfg.authed) {
-                    sessionStorage.setItem(STASH, this.snapshot({ payPending: true }));
+                    sessionStorage.setItem(STASH, this.snapshot({ payPending: true, at: Date.now() }));
                     window.dispatchEvent(new CustomEvent('calm-open-login', { detail: { reason: 'occasion' } }));
                     return;
                 }
@@ -711,17 +710,14 @@
                     const body = await res.json().catch(() => ({}));
 
                     if (res.status === 401) {
-                        sessionStorage.setItem(STASH, this.snapshot({ payPending: true }));
+                        sessionStorage.setItem(STASH, this.snapshot({ payPending: true, at: Date.now() }));
                         window.dispatchEvent(new CustomEvent('calm-open-login', { detail: { reason: 'occasion' } }));
                         this.submitting = false;
                         return;
                     }
                     if (!res.ok) {
                         // A stale id (deleted / someone else's) → start a fresh request next tap.
-                        if (reuse && (res.status === 403 || res.status === 404)) {
-                            this.created = null;
-                            sessionStorage.removeItem(CREATED);
-                        }
+                        if (reuse && (res.status === 403 || res.status === 404)) this.created = null;
                         const errs = body?.data?.errors || body?.errors;
                         const first = errs ? Object.values(errs)[0]?.[0] : null;
                         this.error = (res.status === 422 && first) ? first : this.retryMessage();
@@ -735,21 +731,16 @@
                             venue_status: this.venue, event_date: this.date, items: this.items.join(','),
                         });
                     }
-                    if (body.request?.id) {
-                        this.created = { id: body.request.id, sig };
-                        sessionStorage.setItem(CREATED, JSON.stringify(this.created));
-                    }
+                    // In memory only: browser-back from Moyasar restores this page
+                    // (bfcache) and "pay again" reuses the request; a new visit doesn't.
+                    if (body.request?.id) this.created = { id: body.request.id, sig };
 
                     const status = body.request?.payment_status;
                     if (status === 'deposit_paid' || status === 'fully_paid') {
-                        this.clearStash();
                         window.location.href = body.status_url;
                         return;
                     }
                     if (body.payment_url) {
-                        // Keep the flow so browser-back from Moyasar lands on this
-                        // deposit screen with everything still filled in.
-                        sessionStorage.setItem(STASH, this.snapshot({ phase: 'deposit' }));
                         window.location.href = body.payment_url;
                         return;
                     }
@@ -758,10 +749,6 @@
                     this.error = AR ? 'تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.' : 'Check your connection and try again.';
                 }
                 this.submitting = false;
-            },
-            clearStash() {
-                sessionStorage.removeItem(STASH);
-                sessionStorage.removeItem(CREATED);
             },
         };
     }
