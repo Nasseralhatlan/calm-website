@@ -94,5 +94,6 @@
     "footer_rights": "جميع الحقوق محفوظة.",
     "Cannot delete area \":name\" — :count place(s) still use it. Move or delete those places first.": "لا يمكن حذف الحي \":name\" — يوجد :count مكان مرتبط به. انقل تلك الأماكن أو احذفها أولاً.",
     "Cannot delete city \":name\" — :count place(s) still use its areas. Move or delete those places first.": "لا يمكن حذف المدينة \":name\" — يوجد :count مكان مرتبط بأحيائها. انقل تلك الأماكن أو احذفها أولاً.",
-    "Cannot delete country \":name\" — :count place(s) still exist in its cities. Move or delete those places first.": "لا يمكن حذف الدولة \":name\" — يوجد :count مكان في مدنها. انقل تلك الأماكن أو احذفها أولاً."
+    "Cannot delete country \":name\" — :count place(s) still exist in its cities. Move or delete those places first.": "لا يمكن حذف الدولة \":name\" — يوجد :count مكان في مدنها. انقل تلك الأماكن أو احذفها أولاً.",
+    "This request has not paid its deposit yet, so it cannot be processed.": "لم يُدفع عربون هذا الطلب بعد، لذلك لا يمكن معالجته."
 }

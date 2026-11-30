@@ -31,7 +31,9 @@
 
     $paymentFilters = array_merge(
         [['key' => null, 'label' => $isRtl ? 'كل المدفوعات' : 'All payments']],
-        array_map(fn (OccasionPaymentStatus $c) => ['key' => $c->value, 'label' => $c->label($isRtl)], OccasionPaymentStatus::cases()),
+        // Unpaid requests never reach the queue, so no filter for them.
+        array_map(fn (OccasionPaymentStatus $c) => ['key' => $c->value, 'label' => $c->label($isRtl)],
+            array_values(array_filter(OccasionPaymentStatus::cases(), fn (OccasionPaymentStatus $c) => $c !== OccasionPaymentStatus::AwaitingDeposit))),
     );
 @endphp
 
