@@ -13,6 +13,7 @@ use App\Models\PlaceType;
 use App\Models\User;
 use App\Services\Booking\BookingService;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
@@ -50,10 +51,13 @@ function fakeMoyasar(string $fetchStatus = 'initiated', int $fetchAmount = 0): v
 {
     Http::fake([
         // `*/cancel` must precede the `*` fetch pattern (it's more specific).
-        'api.moyasar.com/v1/invoices/*/cancel' => Http::response([
-            'id' => 'inv_test', 'status' => 'canceled', 'amount' => 0,
-            'url' => 'https://checkout.moyasar.com/invoices/inv_test', 'metadata' => [],
-        ]),
+        // PUT only, like the real API — a POST 404s.
+        'api.moyasar.com/v1/invoices/*/cancel' => fn (HttpRequest $r) => $r->method() === 'PUT'
+            ? Http::response([
+                'id' => 'inv_test', 'status' => 'canceled', 'amount' => 0,
+                'url' => 'https://checkout.moyasar.com/invoices/inv_test', 'metadata' => [],
+            ])
+            : Http::response(['type' => 'not_found'], 404),
         'api.moyasar.com/v1/invoices/*' => Http::response([
             'id' => 'inv_test', 'status' => $fetchStatus, 'amount' => $fetchAmount,
             'url' => 'https://checkout.moyasar.com/invoices/inv_test', 'metadata' => [],

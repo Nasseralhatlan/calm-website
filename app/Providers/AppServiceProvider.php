@@ -8,6 +8,7 @@ use App\Contracts\PushDeliveryContract;
 use App\Integrations\Push\ExpoPushDelivery;
 use App\Integrations\Push\MockPushDelivery;
 use App\Models\Booking;
+use App\Models\OccasionRequest;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
@@ -47,6 +48,7 @@ class AppServiceProvider extends ServiceProvider
         // exactly what the accounting export expects.
         Relation::morphMap([
             'booking' => Booking::class,
+            'occasion_request' => OccasionRequest::class,
         ]);
 
         $this->registerRateLimiters();

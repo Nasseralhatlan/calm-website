@@ -164,10 +164,14 @@ Route::middleware(['auth:api', 'throttle:authenticated'])->group(function (): vo
     Route::get('/finance-documents', [FinanceDocumentsController::class, 'index']);
     Route::get('/finance-documents/{document}/pdf-url', [FinanceDocumentsController::class, 'pdfUrl']);
 
-    // Occasion requests — the events-team lead capture. POST records one and
-    // alerts the team; GET is the guest's own list so they can follow status.
+    // Occasion requests — the events-team lead capture. POST records one,
+    // alerts the team and opens the deposit payment; GET is the guest's own
+    // list so they can follow status. payment-status re-checks Moyasar;
+    // pay-deposit opens a fresh payment page (owner only, both).
     Route::post('/occasion-requests', [OccasionRequestsController::class, 'store']);
     Route::get('/occasion-requests', [OccasionRequestsController::class, 'index']);
+    Route::get('/occasion-requests/{occasionRequest}/payment-status', [OccasionRequestsController::class, 'paymentStatus']);
+    Route::post('/occasion-requests/{occasionRequest}/pay-deposit', [OccasionRequestsController::class, 'payDeposit']);
 });
 
 // ─── Admin-only ──────────────────────────────────────────────────────────────

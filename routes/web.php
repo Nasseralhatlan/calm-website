@@ -73,9 +73,15 @@ Route::get('/support', [PageController::class, 'support'])->name('pages.support'
 // Public FAQ page — admin-curated Q&A, guests + hosts as two sections on one page.
 Route::get('/faqs', [PageController::class, 'faq'])->name('pages.faq');
 
-// Occasions wizard — public to browse and fill; only submitting needs an
-// account (the page opens the login modal and resumes the submit).
+// Occasions flow — public to browse and fill; only sending needs an account
+// (the page opens the login modal and resumes on return). Sending opens the
+// deposit on Moyasar, which returns the payer to the status page.
 Route::get('/occasions', [OccasionsController::class, 'show'])->name('occasions.show');
+Route::middleware('auth:api')->group(function (): void {
+    Route::post('/occasions/requests', [OccasionsController::class, 'store'])->name('occasions.store');
+    Route::post('/occasions/requests/{occasionRequest}/pay', [OccasionsController::class, 'pay'])->name('occasions.pay');
+    Route::get('/occasions/requests/{occasionRequest}', [OccasionsController::class, 'status'])->name('occasions.status');
+});
 
 // Per-place iCal export — polled anonymously by Airbnb/Gathern/Google after
 // the host pastes the URL there. The secret {token} is the whole credential;
@@ -199,6 +205,9 @@ Route::middleware(['auth:api', 'admin'])
         // Occasion leads — the events team's queue; status moves the pipeline.
         Route::get('/occasion-requests', [AdminOccasionRequestsController::class, 'index'])->name('occasion-requests.index');
         Route::post('/occasion-requests/{occasionRequest}/status', [AdminOccasionRequestsController::class, 'updateStatus'])->name('occasion-requests.status');
+        // Deposit money side: the rest was paid outside the app, or refund the deposit.
+        Route::post('/occasion-requests/{occasionRequest}/fully-paid', [AdminOccasionRequestsController::class, 'markFullyPaid'])->name('occasion-requests.fully-paid');
+        Route::post('/occasion-requests/{occasionRequest}/refund-deposit', [AdminOccasionRequestsController::class, 'refundDeposit'])->name('occasion-requests.refund-deposit');
 
         // All bookings — search (guest/host phone, place/booking id), view, cancel.
         Route::get('/bookings', [BookingsController::class, 'index'])->name('bookings.index');

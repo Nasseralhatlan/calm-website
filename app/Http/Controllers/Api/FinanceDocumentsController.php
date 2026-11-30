@@ -29,10 +29,10 @@ class FinanceDocumentsController extends Controller
         private readonly QoyodSyncService $qoyod,
     ) {}
 
-    /** The viewer's documents, newest first, paginated; ?booking_id scopes to one booking. */
+    /** The viewer's documents, newest first, paginated; ?booking_id or ?occasion_request_id scopes to one source. */
     public function index(FinanceDocumentsIndexRequest $request): JsonResponse
     {
-        $paginator = $this->documents->forUser($request->user(), $request->bookingId());
+        $paginator = $this->documents->forUser($request->user(), $request->bookingId(), occasionRequestId: $request->occasionRequestId());
 
         return ApiResponse::success(
             data: [

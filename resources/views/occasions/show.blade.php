@@ -1,384 +1,767 @@
 @extends('layouts.app')
 
-{{-- «طلب مناسبة» — the occasions wizard, web twin of the app's /occasions.
-     Four steps → confirmation. Public to fill; submitting opens the login
-     modal, which reloads this page — so the answers are parked in
-     sessionStorage and the submit resumes itself on the way back.
-     Options come from config/occasions.php (the app mirrors the same keys). --}}
+{{-- «المناسبات» — web twin of the app's occasions flow (calm-mobile:
+     app/(occasions)/home.tsx → app/occasion-plan.tsx → occasion-pay):
+
+       types → theme → venue → guests → date → building → suggestions
+             → deposit → Moyasar hosted page → occasions.status
+
+     Public to fill; paying needs an account. Signed-out guests get the login
+     modal, which reloads the page — the flow is parked in sessionStorage and
+     resumes on the deposit screen. The created request's id is parked too, so
+     coming back from Moyasar and paying again re-opens the SAME request
+     (POST …/pay) instead of creating a second one.
+     Catalogue: config/occasions.php (mirrors calm-mobile constants/occasions.ts). --}}
 @php
     $locale = app()->getLocale();
     $isRtl = $locale === 'ar';
     $fa = $isRtl ? 'font-arabic' : '';
     $L = $isRtl ? 'ar' : 'en';
+    $img = fn (string $path): string => asset('images/occasions/'.$path.'.webp');
 
-    $types = config('occasions.types');
-    $needGroups = config('occasions.need_groups');
-    $needs = config('occasions.needs');
-    $presets = config('occasions.guest_presets');
-    $venues = config('occasions.venue_statuses');
+    $homeTypes = collect(config('occasions.home_types'))
+        ->map(fn (array $t, string $key): array => [
+            'key' => $key, 'label' => $t[$L], 'available' => $t['available'], 'image' => $img('types/'.$key),
+        ])->values();
 
-    // Chips grouped for rendering, in config order. preserveKeys is load-bearing:
-    // without it groupBy reindexes to 0,1,2… and the chips submit numbers
-    // instead of the option keys.
-    $needsByGroup = collect($needs)->groupBy('group', preserveKeys: true);
+    $themes = collect(config('occasions.themes'))
+        ->map(fn (array $t, string $key): array => ['key' => $key, 'label' => $t[$L], 'colors' => $t['colors']])
+        ->values();
 
-    // ⚠ A string :style binding REPLACES the static style attribute — it does not
-    // merge. So every selectable control keeps its full geometry in these bases
-    // and both ternary branches re-state it. Dropping this is what flattens the
-    // cards into borderless rectangles.
-    $cardBase = 'aspect-ratio: 1 / 0.92; border-radius: 18px; gap: 10px; padding: 10px; transition: border-color 0.15s, background-color 0.15s;';
-    $chipBase = 'gap: 7px; padding: 11px 16px; border-radius: 999px; font-size: 13.5px; color: #000; transition: border-color 0.15s, background-color 0.15s;';
-    $presetBase = 'padding: 11px 22px; border-radius: 999px; font-size: 14px; color: #000; transition: border-color 0.15s, background-color 0.15s;';
-    $venueBase = 'padding: 13px 20px; border-radius: 999px; font-size: 14px; color: #000; transition: border-color 0.15s, background-color 0.15s;';
-    $on = 'border: 1.5px solid #000; background-color: #F7F7F7; font-weight: 700;';
-    $off = 'border: 1.5px solid #EDEDED; background-color: #fff; font-weight: 500;';
+    $ranges = collect(config('occasions.guest_ranges'))
+        ->map(fn (array $r, string $key): array => ['key' => $key] + $r)
+        ->values();
+
+    $items = collect(config('occasions.items'))
+        ->map(fn (array $i, string $key): array => [
+            'key' => $key,
+            'label' => $i[$L],
+            'desc' => $i['desc_'.$L],
+            'price' => $i['price'],
+            'perGuests' => $i['per_guests'],
+            'image' => $i['image'],
+        ])->values();
+
+    $stages = [
+        ['key' => 'requirements', 'ar' => 'نجمع متطلباتك', 'en' => 'Collecting your requirements'],
+        ['key' => 'options', 'ar' => 'نبحث في كل الخيارات', 'en' => 'Looking up all the options'],
+        ['key' => 'compare', 'ar' => 'نقارن مع أفضل مناسبات الناس', 'en' => "Comparing with people's best occasions"],
+        ['key' => 'touches', 'ar' => 'نضيف لمساتنا', 'en' => 'Adding our touches'],
+    ];
+    $stages = array_map(fn (array $s): array => ['label' => $s[$L], 'image' => $img('loading/'.$s['key'])], $stages);
+
+    $copy = [
+        'theme' => [
+            'title' => $isRtl ? 'ثيم ألوان المناسبة 🎨' : 'Event colour theme 🎨',
+            'subtitle' => $isRtl ? 'اختر اللون اللي تبيه لكل تفاصيل مناسبتك: الطاولة، البالونات، الستاند والإضاءة.' : 'Pick the colour for every detail of your event: the table, balloons, photo stand and lighting.',
+        ],
+        'venue' => [
+            'title' => $isRtl ? 'وين بتكون المناسبة؟ 📍' : 'Where will it be? 📍',
+            'subtitle' => $isRtl ? 'عندك مكان جاهز، ولا تبينا نساعدك نلقى المكان المناسب؟' : 'Do you already have a place, or would you like us to help you find one?',
+        ],
+        'guests' => [
+            'title' => $isRtl ? 'كم عدد الضيوف المتوقع؟ 👥' : 'How many guests are you expecting? 👥',
+            'subtitle' => $isRtl ? 'عدد تقريبي يكفي، نقدر نعدّله بعدين.' : 'A rough number is fine, we can adjust it later.',
+        ],
+        'date' => [
+            'title' => $isRtl ? 'متى موعد المناسبة؟ 📅' : 'When is the occasion? 📅',
+            'subtitle' => $isRtl ? 'اختر اليوم، ونرتب كل شي على هالأساس.' : "Pick the day and we'll plan everything around it.",
+        ],
+    ];
+
+    $sar = $isRtl ? 'ر.س' : 'SAR';
+    $chevBack = $isRtl ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7';
+    $chevFwd = $isRtl ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7';
 @endphp
 
-@section('title', ($isRtl ? 'طلب مناسبة' : 'Occasion request').' — Calm')
+@section('title', ($isRtl ? 'المناسبات' : 'Occasions').' — Calm')
 
 @section('body')
-<div dir="{{ $isRtl ? 'rtl' : 'ltr' }}" class="min-h-screen {{ $fa }}" style="background-color: #fff;"
-     x-data="calmOccasions(@js([
+<style>
+    .oc { --coral: #F88379; background: #fff; min-height: 100vh; position: relative; }
+    .oc-glow { position: absolute; inset-inline: 0; top: 0; height: 360px; pointer-events: none; transition: background 0.4s; }
+    .oc-wrap { position: relative; max-width: 560px; margin: 0 auto; padding: 16px 20px 150px; }
+    .oc-top { display: flex; align-items: center; gap: 16px; min-height: 40px; }
+    .oc-back { width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.7); color: #000; flex-shrink: 0; }
+    .oc-progress { flex: 1; display: flex; gap: 8px; }
+    .oc-seg { flex: 1; height: 5px; border-radius: 3px; overflow: hidden; background: rgba(0,0,0,0.07); }
+    .oc-seg > span { display: block; height: 100%; border-radius: 3px; background: var(--coral); transition: width 0.32s cubic-bezier(.2,.8,.2,1); }
+    .oc-title { font-size: 21px; line-height: 29px; font-weight: 700; color: #000; }
+    .oc-sub { margin-top: 6px; font-size: 14px; line-height: 21px; color: #6A6A6A; }
+    .oc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .oc-full { grid-column: 1 / -1; }
+    .oc-card { position: relative; border-radius: 22px; border: 2px solid transparent; background: #fff; box-shadow: 0 10px 20px rgba(122,58,51,0.10); transition: transform 0.18s cubic-bezier(.3,1.6,.5,1), border-color 0.15s; cursor: pointer; text-align: center; }
+    .oc-card:active { transform: scale(0.96); }
+    .oc-card.is-on { border-color: var(--coral); }
+    .oc-check { position: absolute; top: 12px; inset-inline-end: 12px; width: 20px; height: 20px; border-radius: 10px; background: var(--coral); display: flex; align-items: center; justify-content: center; }
+    .oc-swatches { display: flex; justify-content: center; }
+    .oc-swatch { width: 38px; height: 38px; border-radius: 19px; border: 2.5px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.12); }
+    .oc-swatch + .oc-swatch { margin-inline-start: -12px; }
+    .oc-venue { display: flex; align-items: center; gap: 16px; padding: 16px; padding-inline-end: 40px; text-align: start; }
+    .oc-venue-icon { width: 56px; height: 56px; border-radius: 18px; background: #FFF3F1; display: flex; align-items: center; justify-content: center; font-size: 26px; flex-shrink: 0; }
+    .oc-card.is-on .oc-venue-icon { background: #FDE1DD; }
+    .oc-cta-bar { position: fixed; inset-inline: 0; bottom: 0; z-index: 30; background: #fff; border-top: 1px solid #EEE; }
+    .oc-cta-inner { max-width: 560px; margin: 0 auto; padding: 16px 20px calc(16px + env(safe-area-inset-bottom, 0px)); }
+    .oc-cta { width: 100%; min-height: 54px; border-radius: 16px; background: #111; color: #fff; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; transition: transform 0.18s cubic-bezier(.3,1.6,.5,1), background-color 0.2s; }
+    .oc-cta:active:not(:disabled) { transform: scale(0.97); }
+    .oc-cta:disabled { background: #B6B6B6; cursor: not-allowed; }
+    .oc-ghost { width: 100%; min-height: 50px; font-size: 15px; font-weight: 700; color: #000; border-radius: 16px; background: #F4F4F4; }
+    .oc-in { animation: ocIn 0.34s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes ocIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    .oc-cal-day { height: 42px; border-radius: 21px; font-size: 15px; font-weight: 500; color: #000; display: flex; align-items: center; justify-content: center; }
+    .oc-cal-day.is-past { color: #CFCFCF; cursor: default; }
+    .oc-cal-day.is-today { box-shadow: inset 0 0 0 1.5px #E5E5E5; }
+    .oc-cal-day.is-on { background: var(--coral); color: #fff; font-weight: 700; }
+    .oc-row { display: flex; align-items: center; gap: 14px; padding: 12px; padding-inline-end: 62px; text-align: start; }
+    .oc-row.is-off { opacity: 0.45; }
+    .oc-thumb { width: 74px; height: 74px; border-radius: 18px; background: #FAF6F2; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .oc-thumb img { width: 64px; height: 64px; object-fit: contain; }
+    .oc-toggle { position: absolute; inset-inline-end: 14px; top: 50%; margin-top: -17px; width: 34px; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; transition: transform 0.18s cubic-bezier(.3,1.6,.5,1), background-color 0.15s; }
+    .oc-toggle:active { transform: scale(0.85); }
+    .oc-toggle.is-on { background: var(--coral); color: #fff; }
+    .oc-toggle.is-off { background: #fff; color: #000; box-shadow: inset 0 0 0 1.5px #DDD; }
+    .oc-panel { border-radius: 22px; background: #fff; box-shadow: 0 10px 20px rgba(122,58,51,0.10); }
+    .oc-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; font-size: 14px; }
+    .oc-sum-row + .oc-sum-row { border-top: 1px solid #F1F1F1; }
+    .oc-sheet-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.35); display: flex; align-items: flex-end; justify-content: center; }
+    @media (min-width: 640px) { .oc-sheet-bg { align-items: center; } }
+    .oc-sheet { width: 100%; max-width: 480px; background: #fff; border-radius: 28px 28px 0 0; padding: 24px 24px calc(24px + env(safe-area-inset-bottom, 0px)); text-align: center; }
+    @media (min-width: 640px) { .oc-sheet { border-radius: 28px; } }
+    .oc-stage-img { width: 168px; height: 168px; object-fit: contain; }
+    .oc-stage { animation: ocStage 0.32s cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes ocStage { from { opacity: 0; transform: translateX(calc(var(--oc-dir) * 70px)) scale(0.8); } to { opacity: 1; transform: none; } }
+    .oc-dot { width: 7px; height: 7px; border-radius: 4px; background: rgba(0,0,0,0.1); transition: all 0.3s; }
+    .oc-dot.is-on { width: 22px; }
+</style>
+
+<div dir="{{ $isRtl ? 'rtl' : 'ltr' }}" class="oc {{ $fa }}" style="--oc-dir: {{ $isRtl ? -1 : 1 }};"
+     x-data="calmOccasionFlow(@js([
         'authed' => auth('api')->check(),
         'isRtl' => $isRtl,
         'homeUrl' => route('landing'),
-     ]))">
+        'storeUrl' => route('occasions.store'),
+        'payUrl' => route('occasions.pay', ['occasionRequest' => '__ID__']),
+        'tripsUrl' => route('user.trips'),
+        'depositSar' => $depositSar,
+        'homeTypes' => $homeTypes,
+        'themes' => $themes,
+        'ranges' => $ranges,
+        'items' => $items,
+        'stages' => $stages,
+        'imgBase' => asset('images/occasions'),
+     ]))"
+     x-init="init()">
 
-    {{-- ══ Wizard ══ --}}
-    <div x-show="!done">
-        {{-- Header: title centred, close/back at the visual start of the row --}}
-        <header class="sticky top-0 z-30" style="background-color: #fff;">
-            <div class="relative mx-auto w-full flex items-center justify-center" style="max-width: 560px; padding: 16px 20px 12px;">
-                <span class="font-bold text-black {{ $fa }}" style="font-size: 17px;">{{ $isRtl ? 'طلب مناسبة' : 'Occasion request' }}</span>
-                <button type="button" @click="back()" x-bind:aria-label="step === 1 ? '{{ $isRtl ? 'إغلاق' : 'Close' }}' : '{{ $isRtl ? 'رجوع' : 'Back' }}'"
-                        class="calm-press absolute flex items-center justify-center text-black"
-                        style="left: 20px; width: 40px; height: 40px;">
-                    <span x-show="step === 1" style="font-size: 19px;">✕</span>
-                    {{-- Back points the way the page reads: ‹ in LTR, › in RTL --}}
-                    <svg x-show="step > 1" x-cloak width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"
-                         style="{{ $isRtl ? '' : 'transform: scaleX(-1);' }}">
-                        <path d="M9 5l7 7-7 7"></path>
-                    </svg>
+    <div class="oc-glow" :style="'background: linear-gradient(to bottom, ' + glow(0.2) + ', ' + glow(0.06) + ' 55%, ' + glow(0) + ');'"></div>
+
+    {{-- ══ 1. Occasion types (app: (occasions)/home) ══ --}}
+    <div x-show="phase === 'types'" class="oc-wrap">
+        <div class="oc-top">
+            <a href="{{ route('landing') }}" class="oc-back calm-press" aria-label="{{ $isRtl ? 'رجوع' : 'Back' }}">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevBack }}"/></svg>
+            </a>
+        </div>
+        <div class="oc-in" style="margin-top: 14px;">
+            <h1 class="oc-title" style="font-size: 26px; line-height: 34px;">{{ $isRtl ? 'وش نحتفل فيه؟ ✨' : 'What are we celebrating? ✨' }}</h1>
+            <p class="oc-sub">{{ $isRtl ? 'كل مناسبة تستاهل تكون ذكرى حلوة. اختر مناسبتك وخلّ الباقي علينا.' : 'Every occasion deserves to be a sweet memory. Pick yours and leave the rest to us.' }}</p>
+        </div>
+
+        <div class="oc-grid" style="margin-top: 22px;">
+            <template x-for="(o, i) in cfg.homeTypes.filter(o => o.available)" :key="o.key">
+                <button type="button" class="oc-card oc-in" :class="isLastOdd(i, cfg.homeTypes.filter(o => o.available).length) && 'oc-full'" :style="'animation-delay: ' + (60 + i * 50) + 'ms; padding: 14px 10px 16px;'" @click="pickType(o.key)">
+                    <img :src="o.image" alt="" style="width: 100%; height: 120px; object-fit: contain;">
+                    <span class="block font-bold text-black" style="font-size: 16px; margin-top: 8px;" x-text="o.label"></span>
                 </button>
-            </div>
+            </template>
+        </div>
 
-            {{-- Step indicator: 4 equal segments, filled up to the current step --}}
-            <div class="mx-auto w-full flex" style="max-width: 560px; gap: 8px; padding: 0 20px 14px;">
-                @for($i = 1; $i <= 4; $i++)
-                    <span class="calm-round" style="flex: 1; height: 3px; border-radius: 999px; background-color: #EDEDED; transition: background-color 0.25s;"
-                          :style="step >= {{ $i }} ? 'flex: 1; height: 3px; border-radius: 999px; transition: background-color 0.25s; background-color: #F88379;' : 'flex: 1; height: 3px; border-radius: 999px; transition: background-color 0.25s; background-color: #EDEDED;'"></span>
-                @endfor
-            </div>
-        </header>
-
-        <main class="mx-auto w-full" style="max-width: 560px; padding: 8px 20px 140px;">
-
-            {{-- ── Step 1 — occasion type ── --}}
-            <section x-show="step === 1">
-                <p class="{{ $fa }}" style="font-size: 14px; line-height: 1.7; color: #AAAAAA;">
-                    {{ $isRtl
-                        ? 'أخبرنا أكثر عن مناسبتك، وسيتواصل معك مختصو الفعاليات لدينا بأفكار ومقترحات. نصمّم وننفّذ المناسبات بجميع أحجامها، من الصغيرة إلى الكبيرة، وبأسعار تنافسية جداً.'
-                        : 'Tell us more about your occasion and our event specialists will come back to you with ideas and suggestions. We design and execute occasions of every size, from small to large, at very competitive prices.' }}
-                </p>
-
-                <h1 class="font-bold text-black {{ $fa }}" style="font-size: 23px; line-height: 1.3; margin-top: 26px;">
-                    {{ $isRtl ? 'ما نوع مناسبتك؟' : 'What are we celebrating?' }}
-                </h1>
-
-                <div class="grid grid-cols-3" style="gap: 12px; margin-top: 18px;">
-                    @foreach($types as $key => $t)
-                        <button type="button" @click="pickType(@js($key))"
-                                class="calm-press flex flex-col items-center justify-center"
-                                style="{{ $cardBase }} {{ $off }}"
-                                :style="type === @js($key) ? '{{ $cardBase }} {{ $on }}' : '{{ $cardBase }} {{ $off }}'">
-                            <span style="font-size: 27px; line-height: 1;">{{ $t['emoji'] }}</span>
-                            <span class="text-black text-center {{ $fa }}" style="font-size: 12.5px; line-height: 1.25; font-weight: 500;"
-                                  :style="type === @js($key) ? 'font-size: 12.5px; line-height: 1.25; font-weight: 700;' : 'font-size: 12.5px; line-height: 1.25; font-weight: 500;'">{{ $t[$L] }}</span>
-                        </button>
-                    @endforeach
+        <h2 class="font-bold text-black" style="font-size: 17px; margin-top: 30px;">{{ $isRtl ? 'قريباً' : 'Coming soon' }}</h2>
+        <div class="oc-grid" style="margin-top: 14px; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+            <template x-for="o in cfg.homeTypes.filter(o => !o.available)" :key="o.key">
+                <div class="oc-panel" style="position: relative; padding: 10px 6px 12px; text-align: center; opacity: 0.75;">
+                    <img :src="o.image" alt="" style="width: 100%; height: 70px; object-fit: contain; filter: grayscale(0.35);">
+                    <span class="block text-black" style="font-size: 12.5px; font-weight: 500; margin-top: 6px;" x-text="o.label"></span>
+                    <span class="font-bold" style="position: absolute; top: 8px; inset-inline-start: 8px; font-size: 11px; color: #fff; background: rgba(0,0,0,0.55); padding: 2px 8px; border-radius: 999px;">{{ $isRtl ? 'قريباً' : 'Soon' }}</span>
                 </div>
-
-                {{-- «أخرى» reveals free text --}}
-                <div x-show="type === 'other'" x-cloak style="margin-top: 16px;">
-                    <input type="text" x-model="typeOther" maxlength="80" x-ref="typeOther"
-                           placeholder="{{ $isRtl ? 'ما هي مناسبتك؟' : 'What is the occasion?' }}"
-                           class="w-full text-black focus:outline-none {{ $fa }}"
-                           style="font-size: 15px; padding: 16px 18px; border-radius: 16px; background-color: #F7F7F7; border: 1.5px solid #EDEDED;">
-                </div>
-            </section>
-
-            {{-- ── Step 2 — what they have in mind ── --}}
-            <section x-show="step === 2" x-cloak>
-                <h1 class="font-bold text-black {{ $fa }}" style="font-size: 23px; line-height: 1.3;">
-                    {{ $isRtl ? 'أي أفكار تحب نجهّزها لمناسبتك؟' : 'What would you love for your occasion?' }}
-                </h1>
-                <p class="{{ $fa }}" style="font-size: 14px; line-height: 1.6; margin-top: 8px; color: #AAAAAA;">
-                    {{ $isRtl
-                        ? 'اختر ما يعجبك، ونقدر نرتّب أي شيء تحتاجه.'
-                        : 'Pick whatever you like. We can arrange anything you need.' }}
-                </p>
-
-                @foreach($needGroups as $gKey => $g)
-                    <h2 class="font-bold text-black {{ $fa }}" style="font-size: 15px; margin-top: 24px;">{{ $g[$L] }}</h2>
-                    <div class="flex flex-wrap" style="gap: 10px; margin-top: 12px;">
-                        @foreach($needsByGroup[$gKey] ?? [] as $key => $n)
-                            <button type="button" @click="toggleNeed(@js($key))"
-                                    class="calm-press calm-round inline-flex items-center {{ $fa }}"
-                                    style="{{ $chipBase }} {{ $off }}"
-                                    :style="needs.includes(@js($key)) ? '{{ $chipBase }} {{ $on }}' : '{{ $chipBase }} {{ $off }}'">
-                                <span style="font-size: 15px;">{{ $n['emoji'] }}</span>{{ $n[$L] }}
-                            </button>
-                        @endforeach
-                    </div>
-                @endforeach
-
-                <div x-show="needs.includes('other')" x-cloak style="margin-top: 16px;">
-                    <textarea x-model="needsOther" maxlength="300" rows="3"
-                              placeholder="{{ $isRtl ? 'ما الذي تحتاجه؟' : 'What else do you need?' }}"
-                              class="w-full text-black focus:outline-none {{ $fa }}"
-                              style="font-size: 15px; padding: 16px 18px; border-radius: 16px; background-color: #F7F7F7; border: 1.5px solid #EDEDED; resize: none;"></textarea>
-                </div>
-            </section>
-
-            {{-- ── Step 3 — guest count ── --}}
-            <section x-show="step === 3" x-cloak>
-                <h1 class="font-bold text-black {{ $fa }}" style="font-size: 23px; line-height: 1.3;">
-                    {{ $isRtl ? 'كم عدد الضيوف المتوقع؟' : 'How many guests are you expecting?' }}
-                </h1>
-
-                <input type="text" inputmode="numeric" x-model="guests" x-ref="guests"
-                       @input="guests = guests.replace(/[^0-9]/g, '').slice(0, 5)"
-                       placeholder="0"
-                       class="w-full text-center font-bold text-black focus:outline-none tabular-nums"
-                       style="font-size: 26px; padding: 22px 18px; border-radius: 18px; background-color: #FAFAFA; border: 1.5px solid #EDEDED; margin-top: 20px;">
-
-                <div class="flex flex-wrap justify-center" style="gap: 10px; margin-top: 18px;">
-                    @foreach($presets as $n)
-                        <button type="button" @click="guests = '{{ $n }}'"
-                                class="calm-press calm-round tabular-nums"
-                                style="{{ $presetBase }} {{ $off }}"
-                                :style="guests === '{{ $n }}' ? '{{ $presetBase }} {{ $on }}' : '{{ $presetBase }} {{ $off }}'">{{ $n }}</button>
-                    @endforeach
-                </div>
-            </section>
-
-            {{-- ── Step 4 — venue + notes ── --}}
-            <section x-show="step === 4" x-cloak>
-                <h1 class="font-bold text-black {{ $fa }}" style="font-size: 23px; line-height: 1.3;">
-                    {{ $isRtl ? 'هل لديك مكان لمناسبتك؟' : 'Do you have a place for your occasion?' }}
-                </h1>
-
-                <div class="flex flex-wrap" style="gap: 10px; margin-top: 18px;">
-                    @foreach($venues as $key => $v)
-                        <button type="button" @click="venueStatus = venueStatus === @js($key) ? null : @js($key)"
-                                class="calm-press calm-round {{ $fa }}"
-                                style="{{ $venueBase }} {{ $off }}"
-                                :style="venueStatus === @js($key) ? '{{ $venueBase }} {{ $on }}' : '{{ $venueBase }} {{ $off }}'">{{ $v[$L] }}</button>
-                    @endforeach
-                </div>
-
-                <h2 class="font-bold text-black {{ $fa }}" style="font-size: 15px; margin-top: 28px;">
-                    {{ $isRtl ? 'ملاحظات إضافية (اختياري)' : 'Extra notes (optional)' }}
-                </h2>
-                <textarea x-model="notes" maxlength="1000" rows="5"
-                          placeholder="{{ $isRtl ? 'أي تفاصيل أو طلبات خاصة…' : 'Any details or special requests…' }}"
-                          class="w-full text-black focus:outline-none {{ $fa }}"
-                          style="font-size: 15px; padding: 16px 18px; border-radius: 18px; background-color: #FAFAFA; border: 1.5px solid #EDEDED; resize: none; margin-top: 12px;"></textarea>
-
-                <p x-show="error" x-cloak class="{{ $fa }}" style="font-size: 13.5px; color: #e11d48; margin-top: 14px;" x-text="error"></p>
-            </section>
-        </main>
-
-        {{-- Bottom CTA — black when the step is valid, grey when it isn't --}}
-        <div class="fixed bottom-0 inset-x-0 z-30" style="background-color: #fff; border-top: 1px solid #F2F2F2;">
-            <div class="mx-auto w-full" style="max-width: 560px; padding: 14px 20px calc(18px + env(safe-area-inset-bottom, 0px));">
-                @php $ctaBase = 'padding: 17px; border-radius: 16px; font-size: 15.5px; gap: 10px; transition: background-color 0.2s;'; @endphp
-                <button type="button" @click="next()" :disabled="!stepValid() || submitting"
-                        class="calm-press w-full flex items-center justify-center font-bold text-white {{ $fa }}"
-                        style="{{ $ctaBase }} background-color: #B6B6B6;"
-                        :style="(stepValid() && !submitting) ? '{{ $ctaBase }} background-color: #000;' : '{{ $ctaBase }} background-color: #B6B6B6; cursor: not-allowed;'">
-                    <svg x-show="submitting" x-cloak class="calm-spinner" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
-                        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"/>
-                        <path d="M22 12a10 10 0 0 1-10 10"/>
-                    </svg>
-                    <span x-text="step === 4 ? @js($isRtl ? 'إرسال الطلب' : 'Send request') : @js($isRtl ? 'التالي' : 'Next')"></span>
-                </button>
-            </div>
+            </template>
         </div>
     </div>
 
-    {{-- ══ Confirmation ══ --}}
-    <div x-show="done" x-cloak class="min-h-screen flex flex-col">
-        <div class="flex-1 flex flex-col items-center justify-center text-center" style="padding: 40px 32px;">
-            <span style="font-size: 54px; line-height: 1;">🎉</span>
-            <h1 class="font-bold text-black {{ $fa }}" style="font-size: 25px; line-height: 1.3; margin-top: 26px;">
-                {{ $isRtl ? 'شكراً! وصلتنا تفاصيلك' : 'Thank you! We\'ve got your details' }}
-            </h1>
-            <p class="{{ $fa }}" style="font-size: 15px; line-height: 1.75; margin-top: 14px; max-width: 380px; color: #AAAAAA;">
-                {{ $isRtl
-                    ? 'سيتواصل معك فريق الفعاليات خلال دقائق بأفكار ولنبدأ التخطيط لمناسبتك معاً. يمكنك متابعة طلبك في صفحة الحجوزات.'
-                    : 'Our events team will reach out within minutes with ideas, and we\'ll start planning your occasion together. You can follow your request in the Bookings tab.' }}
-            </p>
-        </div>
-        <div style="padding: 14px 20px calc(18px + env(safe-area-inset-bottom, 0px));">
-            <div class="mx-auto w-full" style="max-width: 560px;">
-                <a href="{{ route('landing') }}"
-                   class="calm-press w-full flex items-center justify-center font-bold text-white {{ $fa }}"
-                   style="padding: 17px; border-radius: 16px; font-size: 15.5px; background-color: #000;">
-                    {{ $isRtl ? 'تم' : 'Done' }}
-                </a>
+    {{-- ══ 2. Planning steps + build sequence (app: occasion-plan) ══ --}}
+    <div x-show="phase === 'steps' || phase === 'building'" x-cloak class="oc-wrap">
+        <div class="oc-top">
+            <button type="button" x-show="phase === 'steps'" @click="back()" class="oc-back calm-press" aria-label="{{ $isRtl ? 'رجوع' : 'Back' }}">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevBack }}"/></svg>
+            </button>
+            <span x-show="phase === 'building'" style="width: 40px; height: 40px;"></span>
+            <div class="oc-progress">
+                <template x-for="(s, i) in STEPS" :key="s">
+                    <div class="oc-seg"><span :style="'width: ' + ((phase === 'building' || i <= stepIndex) ? 100 : 0) + '%'"></span></div>
+                </template>
             </div>
         </div>
+
+        <template x-if="phase === 'steps'">
+            <div>
+                <div x-show="occasion" style="text-align: center; margin-top: 6px;">
+                    <img :src="occasion?.image" alt="" style="width: 200px; height: 140px; object-fit: contain; display: inline-block;">
+                </div>
+
+                {{-- Keyed by step so each step's content re-plays its entrance --}}
+                <template x-for="s in [step]" :key="s">
+                    <div class="oc-in" style="margin-top: 20px;">
+                        <h1 class="oc-title" x-text="COPY[s].title"></h1>
+                        <p class="oc-sub" x-text="COPY[s].subtitle"></p>
+
+                        {{-- Theme --}}
+                        <div x-show="s === 'theme'" class="oc-grid" style="margin-top: 20px;">
+                            <template x-for="(th, i) in cfg.themes" :key="th.key">
+                                <button type="button" class="oc-card oc-in" :class="[theme === th.key && 'is-on', isLastOdd(i, cfg.themes.length) && 'oc-full']"
+                                        :style="'animation-delay: ' + (100 + i * 45) + 'ms; padding: 20px 12px;'" @click="theme = th.key">
+                                    <div class="oc-swatches">
+                                        <template x-for="(c, j) in th.colors" :key="j">
+                                            <span class="oc-swatch" :style="'background:' + c + '; z-index:' + (th.colors.length - j) + ';'"></span>
+                                        </template>
+                                    </div>
+                                    <span class="block text-black" style="font-size: 15px; margin-top: 12px;" :style="theme === th.key ? 'font-weight: 700;' : 'font-weight: 500;'" x-text="th.label"></span>
+                                    <span x-show="theme === th.key" class="oc-check"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>
+                                </button>
+                            </template>
+                        </div>
+
+                        {{-- Venue --}}
+                        <div x-show="s === 'venue'" style="margin-top: 20px; display: grid; gap: 16px;">
+                            <template x-for="(v, i) in VENUES" :key="v.key">
+                                <button type="button" class="oc-card oc-venue oc-in" :class="venue === v.key && 'is-on'"
+                                        :style="'animation-delay: ' + (100 + i * 50) + 'ms;'" @click="venue = v.key">
+                                    <span class="oc-venue-icon" x-text="v.emoji"></span>
+                                    <span style="flex: 1;">
+                                        <span class="block font-bold text-black" style="font-size: 16px; line-height: 22px;" x-text="v.title"></span>
+                                        <span class="block" style="font-size: 13px; line-height: 19px; color: #6A6A6A; margin-top: 2px;" x-text="v.body"></span>
+                                    </span>
+                                    <span x-show="venue === v.key" class="oc-check"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>
+                                </button>
+                            </template>
+                        </div>
+
+                        {{-- Guests --}}
+                        <div x-show="s === 'guests'" class="oc-grid" style="margin-top: 20px;">
+                            <template x-for="(r, i) in cfg.ranges" :key="r.key">
+                                <button type="button" class="oc-card oc-in" :class="[guestsRange === r.key && 'is-on', isLastOdd(i, cfg.ranges.length) && 'oc-full']"
+                                        :style="'animation-delay: ' + (100 + i * 40) + 'ms; padding: 16px 8px;'" @click="guestsRange = r.key">
+                                    <span class="block font-bold tabular-nums" dir="ltr" style="font-size: 20px; line-height: 26px;" :style="guestsRange === r.key ? 'color: var(--coral);' : 'color: #000;'" x-text="r.label"></span>
+                                    <span class="block" style="font-size: 13px; color: #8A8A8A; font-weight: 500;">{{ $isRtl ? 'ضيف' : 'guests' }}</span>
+                                    <span x-show="guestsRange === r.key" class="oc-check"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></span>
+                                </button>
+                            </template>
+                        </div>
+
+                        {{-- Date: one month at a time, past days off, 12 months ahead --}}
+                        <div x-show="s === 'date'" class="oc-in" style="margin-top: 20px; animation-delay: 100ms;">
+                            <div class="oc-panel" style="padding: 16px;">
+                                <div class="flex items-center justify-between" style="margin-bottom: 10px;">
+                                    <button type="button" @click="monthOffset--" :disabled="monthOffset <= 0" class="oc-back calm-press" :style="monthOffset <= 0 && 'opacity: 0.3;'">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevBack }}"/></svg>
+                                    </button>
+                                    <span class="font-bold text-black" style="font-size: 16px;" x-text="monthLabel()"></span>
+                                    <button type="button" @click="monthOffset++" :disabled="monthOffset >= 12" class="oc-back calm-press" :style="monthOffset >= 12 && 'opacity: 0.3;'">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevFwd }}"/></svg>
+                                    </button>
+                                </div>
+                                <div class="grid grid-cols-7 text-center" style="font-size: 12.5px; color: #8A8A8A; font-weight: 500; margin-bottom: 6px;">
+                                    <template x-for="(w, i) in WEEKDAYS" :key="i"><span x-text="w"></span></template>
+                                </div>
+                                <div class="grid grid-cols-7" style="row-gap: 4px;">
+                                    <template x-for="(d, i) in monthDays()" :key="i">
+                                        <button type="button" class="oc-cal-day tabular-nums" :disabled="!d || d.past"
+                                                :class="{ 'is-past': d && d.past, 'is-today': d && d.today && date !== d.key, 'is-on': d && date === d.key }"
+                                                :style="!d && 'visibility: hidden;'" @click="d && !d.past && (date = d.key)" x-text="d ? d.day : ''"></button>
+                                    </template>
+                                </div>
+                            </div>
+                            <p x-show="date" class="text-center" style="margin-top: 16px; font-size: 15px; font-weight: 500; color: var(--coral);" x-text="longDate(date, true)"></p>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        {{-- Build sequence: icon → label shifting through the stages --}}
+        <template x-if="phase === 'building'">
+            <div style="margin-top: 28px;">
+                <div class="oc-in">
+                    <h1 class="oc-title">{{ $isRtl ? 'نجهّز تنسيق مناسبتك ✨' : 'Styling your occasion ✨' }}</h1>
+                    <p class="oc-sub">{{ $isRtl ? 'لحظات ونوريك اقتراحاتنا لمناسبتك بالألوان اللي اخترتها' : "Just a moment, we'll show you our suggestions in the colours you picked" }}</p>
+                </div>
+                <div class="flex flex-col items-center" style="margin-top: 48px; min-height: 300px;">
+                    <template x-for="st in [cfg.stages[stage]]" :key="stage">
+                        <div class="oc-stage flex flex-col items-center">
+                            <img :src="st.image" alt="" class="oc-stage-img">
+                            <p class="font-bold text-black text-center" style="font-size: 17px; margin-top: 18px;" x-text="st.label"></p>
+                        </div>
+                    </template>
+                    <svg class="calm-spinner" style="margin-top: 22px;" width="22" height="22" viewBox="0 0 24 24" fill="none" :stroke="accentLoader()" stroke-width="3" stroke-linecap="round">
+                        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M22 12a10 10 0 0 1-10 10"/>
+                    </svg>
+                    <div class="flex" style="gap: 6px; margin-top: 22px;">
+                        <template x-for="(s, i) in cfg.stages" :key="i">
+                            <span class="oc-dot" :class="i === stage && 'is-on'" :style="i <= stage && ('background:' + accentLoader() + ';')"></span>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{-- ══ 3. Suggestions (app: OccasionPreview) ══ --}}
+    <div x-show="phase === 'result'" x-cloak class="oc-wrap">
+        <template x-if="phase === 'result'">
+            <div class="oc-in">
+                <div class="oc-top">
+                    <button type="button" @click="phase = 'steps'" class="oc-back calm-press" aria-label="{{ $isRtl ? 'رجوع' : 'Back' }}">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevBack }}"/></svg>
+                    </button>
+                </div>
+                <h1 class="oc-title" style="margin-top: 16px;">{{ $isRtl ? 'اقتراحاتنا لمناسبتك 🎉' : 'Our suggestions for your occasion 🎉' }}</h1>
+                <p class="oc-sub">{{ $isRtl ? 'هذي القطع اللي نقترحها بألوان ثيمك. اضغط على أي قطعة تشوف تفاصيلها، وشيل اللي ما تبيه.' : "Here are the pieces we suggest in your colours. Tap one for details, and remove anything you don't want." }}</p>
+
+                <div x-show="themeObj()" class="inline-flex items-center oc-panel" style="gap: 10px; padding: 8px 14px 8px 10px; margin-top: 18px; border-radius: 999px;">
+                    <div class="oc-swatches">
+                        <template x-for="(c, j) in (themeObj()?.colors || [])" :key="j">
+                            <span class="oc-swatch" style="width: 24px; height: 24px; border-width: 2px;" :style="'width: 24px; height: 24px; border-width: 2px; background:' + c + '; z-index:' + (4 - j) + ';' + (j ? 'margin-inline-start: -8px;' : '')"></span>
+                        </template>
+                    </div>
+                    <span class="text-black" style="font-size: 14px; font-weight: 500;">{{ $isRtl ? 'ثيم' : 'Theme' }} <span x-text="themeObj()?.label"></span></span>
+                </div>
+
+                <div style="display: grid; gap: 14px; margin-top: 18px;">
+                    <template x-for="it in cfg.items" :key="it.key">
+                        <div class="oc-card" style="text-align: start;" @click="sheet = it.key">
+                            <div class="oc-row" :class="!items.includes(it.key) && 'is-off'">
+                                <span class="oc-thumb"><img :src="itemImage(it)" alt="" loading="lazy"></span>
+                                <span style="flex: 1; min-width: 0;">
+                                    <span class="block font-bold text-black truncate" style="font-size: 16px;" x-text="it.label"></span>
+                                    <span class="block tabular-nums" style="font-size: 14px; font-weight: 500; color: #4A4A4A; margin-top: 2px;" :style="!items.includes(it.key) && 'text-decoration: line-through;'" x-text="sarRange(price(it))"></span>
+                                    <span class="inline-flex items-center" style="gap: 3px; font-size: 13px; color: #8A8A8A; font-weight: 500; margin-top: 4px;">
+                                        {{ $isRtl ? 'التفاصيل' : 'Details' }}
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevFwd }}"/></svg>
+                                    </span>
+                                </span>
+                            </div>
+                            <button type="button" class="oc-toggle" :class="items.includes(it.key) ? 'is-on' : 'is-off'" @click.stop="toggleItem(it.key)"
+                                    :aria-label="items.includes(it.key) ? @js($isRtl ? 'إزالة' : 'Remove') : @js($isRtl ? 'إضافة' : 'Add')">
+                                <svg x-show="items.includes(it.key)" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
+                                <svg x-show="!items.includes(it.key)" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                            </button>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="oc-panel" style="padding: 18px; margin-top: 18px;">
+                    <div class="flex items-center justify-between" style="gap: 12px;">
+                        <span class="text-black" style="font-size: 15px; font-weight: 500;">{{ $isRtl ? 'التكلفة التقديرية' : 'Estimated cost' }}</span>
+                        <span class="font-bold text-black tabular-nums" style="font-size: 17px;" x-text="items.length ? sarRange(estimate()) : '—'"></span>
+                    </div>
+                    <p style="font-size: 13px; line-height: 19px; color: #6A6A6A; margin-top: 8px;">{{ $isRtl ? 'السعر النهائي يتحدد بعد ما نخطط معك التفاصيل بالضبط.' : 'The final price is set once we plan the exact details with you.' }}</p>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{-- ══ 4. Deposit (app: OccasionDeposit) ══ --}}
+    <div x-show="phase === 'deposit'" x-cloak class="oc-wrap">
+        <template x-if="phase === 'deposit'">
+            <div class="oc-in">
+                <div class="oc-top">
+                    <button type="button" @click="!submitting && (phase = 'result')" class="oc-back calm-press" aria-label="{{ $isRtl ? 'رجوع' : 'Back' }}">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{ $chevBack }}"/></svg>
+                    </button>
+                </div>
+                <h1 class="oc-title" style="margin-top: 16px;">{{ $isRtl ? 'عربون بدء التخطيط ✨' : 'Planning deposit ✨' }}</h1>
+                <p class="oc-sub">{{ $isRtl ? 'عشان نبدأ نخطط معك مناسبتك بالضبط مثل ما تبيها، نحتاج عربون بسيط ينخصم من التكلفة النهائية.' : "To start planning your occasion exactly the way you want it, we take a small deposit that's deducted from the final cost." }}</p>
+
+                <div class="oc-panel text-center" style="padding: 22px 18px; margin-top: 20px;">
+                    <span class="block" style="font-size: 14px; font-weight: 500; color: #6A6A6A;">{{ $isRtl ? 'مبلغ العربون' : 'Deposit amount' }}</span>
+                    <span class="block font-bold text-black tabular-nums" style="font-size: 34px; line-height: 44px; margin-top: 4px;" x-text="sar(cfg.depositSar)"></span>
+                    <span class="inline-flex items-center font-bold" style="gap: 5px; margin-top: 10px; font-size: 13px; color: #2E7D4F; background: #E9F6EE; padding: 5px 12px; border-radius: 999px;">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
+                        {{ $isRtl ? 'مسترد 100%' : '100% refundable' }}
+                    </span>
+                </div>
+
+                <div style="margin-top: 16px; padding: 16px 18px; border-radius: 18px; background: #E9F6EE;">
+                    <span class="block font-bold" style="font-size: 15px; color: #2E7D4F;">{{ $isRtl ? 'عربونك بأمان' : 'Your deposit is safe' }}</span>
+                    <span class="block" style="font-size: 13.5px; line-height: 20px; color: #2E5E43; margin-top: 4px;">{{ $isRtl ? 'إذا غيّرت رأيك أو ما عجبك التصميم النهائي قبل ما تعتمده، نرجع لك العربون كامل.' : "If you change your mind or don't love the final design before approving it, we refund the full deposit." }}</span>
+                </div>
+
+                <h2 class="font-bold text-black" style="font-size: 17px; margin-top: 26px;">{{ $isRtl ? 'وش يصير بعد الدفع؟' : 'What happens next?' }}</h2>
+                <div style="display: grid; gap: 16px; margin-top: 14px;">
+                    <template x-for="(st, i) in NEXT_STEPS" :key="i">
+                        <div class="flex" style="gap: 14px;">
+                            <span class="font-bold flex items-center justify-center" style="width: 30px; height: 30px; border-radius: 15px; color: #fff; font-size: 14px; flex-shrink: 0;" :style="'width: 30px; height: 30px; border-radius: 15px; color: #fff; font-size: 14px; flex-shrink: 0; background:' + accentLoader() + ';'" x-text="i + 1"></span>
+                            <span>
+                                <span class="block font-bold text-black" style="font-size: 15px;" x-text="st.title"></span>
+                                <span class="block" style="font-size: 13.5px; line-height: 20px; color: #6A6A6A; margin-top: 2px;" x-text="st.body"></span>
+                            </span>
+                        </div>
+                    </template>
+                </div>
+
+                <h2 class="font-bold text-black" style="font-size: 17px; margin-top: 26px;">{{ $isRtl ? 'ملخص طلبك' : 'Your request' }}</h2>
+                <div class="oc-panel" style="margin-top: 14px;">
+                    <template x-for="(r, i) in summaryRows()" :key="i">
+                        <div class="oc-sum-row">
+                            <span style="color: #6A6A6A;" x-text="r.label"></span>
+                            <span class="text-black truncate" style="font-weight: 500; max-width: 60%; text-align: end;" x-text="r.value"></span>
+                        </div>
+                    </template>
+                    <div class="oc-sum-row">
+                        <span style="color: #6A6A6A;">{{ $isRtl ? 'التكلفة التقديرية' : 'Estimated cost' }}</span>
+                        <span class="font-bold text-black tabular-nums" x-text="sarRange(estimate())"></span>
+                    </div>
+                    <div class="oc-sum-row">
+                        <span class="font-bold text-black">{{ $isRtl ? 'المستحق الآن' : 'Due now' }}</span>
+                        <span class="font-bold tabular-nums" style="color: var(--coral); font-size: 16px;" x-text="sar(cfg.depositSar)"></span>
+                    </div>
+                </div>
+
+                <p x-show="error" x-cloak style="font-size: 13.5px; line-height: 19px; color: #C62828; margin-top: 16px; font-weight: 500;" x-text="error"></p>
+            </div>
+        </template>
+    </div>
+
+    {{-- ══ Bottom CTA (per phase) ══ --}}
+    <div class="oc-cta-bar" x-show="phase === 'steps' || phase === 'result' || phase === 'deposit'" x-cloak>
+        <div class="oc-cta-inner">
+            <button type="button" x-show="phase === 'steps'" class="oc-cta" :disabled="!canNext()" @click="next()">{{ $isRtl ? 'التالي' : 'Next' }}</button>
+
+            <button type="button" x-show="phase === 'result'" class="oc-cta" :disabled="items.length === 0" @click="phase = 'deposit'; scrollTop()"
+                    x-text="items.length === 0 ? @js($isRtl ? 'اختر قطعة وحدة على الأقل' : 'Pick at least one piece') : @js($isRtl ? 'التالي' : 'Next')"></button>
+
+            <template x-if="phase === 'deposit'">
+                <div>
+                    <button type="button" class="oc-cta" :disabled="submitting" @click="pay()">
+                        <svg x-show="submitting" class="calm-spinner" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M22 12a10 10 0 0 1-10 10"/></svg>
+                        <template x-if="!submitting">
+                            <span class="inline-flex items-center" style="gap: 8px;">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3H9z"/></svg>
+                                <span>{{ $isRtl ? 'ادفع العربون' : 'Pay deposit' }} · <span class="tabular-nums" x-text="sar(cfg.depositSar)"></span></span>
+                            </span>
+                        </template>
+                    </button>
+                    <p class="text-center" style="font-size: 12.5px; color: #8A8A8A; margin-top: 8px;">{{ $isRtl ? 'دفع آمن · مسترد 100%' : 'Secure payment · 100% refundable' }}</p>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    {{-- ══ Piece details sheet (app: occasion-item) ══ --}}
+    <div x-show="sheet" x-cloak class="oc-sheet-bg" @click.self="sheet = null" @keydown.escape.window="sheet = null" x-transition.opacity>
+        <template x-if="sheet">
+            <div class="oc-sheet oc-in" x-data="{ it: cfg.items.find(i => i.key === sheet) }">
+                <img :src="itemImage(it)" alt="" style="width: 220px; height: 220px; object-fit: contain; display: inline-block;">
+                <h3 class="font-bold text-black" style="font-size: 20px; margin-top: 8px;" x-text="it.label"></h3>
+                <p class="tabular-nums" style="font-size: 15px; color: #4A4A4A; margin-top: 4px; font-weight: 500;" x-text="sarRange(price(it))"></p>
+                <p style="font-size: 14.5px; line-height: 23px; color: #6A6A6A; margin-top: 12px;" x-text="it.desc"></p>
+                <button type="button" class="oc-ghost calm-press" style="margin-top: 20px;" @click="sheet = null">{{ $isRtl ? 'تم' : 'Done' }}</button>
+            </div>
+        </template>
     </div>
 </div>
 
 <script>
-    function calmOccasions(cfg) {
-        // Answers are parked here when a signed-out guest hits "Send request",
-        // because the login modal reloads the page.
-        const STASH = 'calm:occasion:pending';
+    function calmOccasionFlow(cfg) {
+        const AR = cfg.isRtl;
+        // Parked flow: survives the login modal's reload and the round trip to
+        // Moyasar (browser back). `created` makes "pay again" reuse the request.
+        const STASH = 'calm:occasion:flow';
+        const CREATED = 'calm:occasion:created';
+        const STAGE_MS = 1100;
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+        const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+        const [ty, tm] = todayKey.split('-').map(Number);
+        const num = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+        const longFmt = (withWeekday) => new Intl.DateTimeFormat(AR ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-US',
+            Object.assign({ day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }, withWeekday ? { weekday: 'long' } : {}));
 
         return {
-            step: 1,
+            cfg,
+            STEPS: ['theme', 'venue', 'guests', 'date'],
+            COPY: @js($copy),
+            WEEKDAYS: AR ? ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
+            VENUES: [
+                { key: 'have', emoji: '🏡', title: AR ? 'عندي مكان' : 'I have a place', body: AR ? 'المكان جاهز، وتبينا نجهّز المناسبة فيه.' : "The place is ready, we'll set up the occasion there." },
+                { key: 'help', emoji: '🔍', title: AR ? 'ساعدوني ألقى مكان' : 'Help me find a place', body: AR ? 'نقترح عليك أماكن تناسب مناسبتك وعدد ضيوفك.' : "We'll suggest places that suit your occasion and guest count." },
+            ],
+            NEXT_STEPS: [
+                { title: AR ? 'نتواصل معك خلال 24 ساعة' : 'We reach out within 24 hours', body: AR ? 'نتعرّف على تفاصيل مناسبتك وذوقك بالضبط.' : 'We get to know your occasion and taste in detail.' },
+                { title: AR ? 'نصمم لك تصوّر كامل' : 'We design the full look', body: AR ? 'تصاميم بألوانك تقدر تعدّل عليها لين ترضيك.' : "Designs in your colours that you can tweak until they're right." },
+                { title: AR ? 'تعتمد وتدفع الباقي' : 'You approve, then pay the rest', body: AR ? 'والعربون ينخصم من المبلغ النهائي.' : 'The deposit is deducted from the final amount.' },
+            ],
+
+            phase: 'types',
             type: null,
-            typeOther: '',
-            needs: [],
-            needsOther: '',
-            guests: '',
-            venueStatus: null,
-            notes: '',
+            stepIndex: 0,
+            theme: null,
+            venue: null,
+            guestsRange: null,
+            date: null,
+            monthOffset: 0,
+            stage: 0,
+            items: cfg.items.map(i => i.key),
+            sheet: null,
             submitting: false,
-            done: false,
             error: '',
+            // { id, sig } of the request already sent; reused only while the
+            // answers still match (changed answers = a new request).
+            created: null,
+
+            get step() { return this.STEPS[this.stepIndex]; },
+            get occasion() { return cfg.homeTypes.find(o => o.key === this.type) || null; },
 
             init() {
                 window.calmTrackOnce?.('occasion', 'start');
+                try { this.created = JSON.parse(sessionStorage.getItem(CREATED) || 'null'); } catch (e) { this.created = null; }
 
-                // Coming back from the login modal — restore and finish the job.
                 const stashed = sessionStorage.getItem(STASH);
-                if (stashed && cfg.authed) {
-                    sessionStorage.removeItem(STASH);
+                if (stashed) {
                     try {
-                        Object.assign(this, JSON.parse(stashed));
-                        this.submitting = false;
-                        this.$nextTick(() => this.submit());
-                    } catch (e) { /* malformed stash — just start fresh */ }
+                        const s = JSON.parse(stashed);
+                        Object.assign(this, s, { submitting: false, error: '', sheet: null });
+                        // Back from the login modal with a pay pending → finish it.
+                        if (s.payPending && cfg.authed) {
+                            sessionStorage.setItem(STASH, this.snapshot());
+                            this.$nextTick(() => this.pay());
+                        }
+                    } catch (e) { sessionStorage.removeItem(STASH); }
+                } else {
+                    // Deep link: /occasions?type=birthday opens that occasion.
+                    const t = new URLSearchParams(location.search).get('type');
+                    if (t && cfg.homeTypes.some(o => o.key === t && o.available)) this.pickType(t);
                 }
+
+                // Browser back from Moyasar can restore this page from the
+                // bfcache mid-submit — never leave the button spinning.
+                window.addEventListener('pageshow', () => { this.submitting = false; });
             },
 
+            // ── helpers ──
+            themeObj() { return cfg.themes.find(t => t.key === this.theme) || null; },
+            accent() {
+                const t = this.themeObj();
+                if (!t) return '#F88379';
+                return t.key === 'white' ? t.colors[3] : t.colors[0];
+            },
+            accentLoader() { return this.theme === 'white' ? '#B5A48A' : this.accent(); },
+            isLastOdd(i, len) { return len % 2 === 1 && i === len - 1; },
+            // Top glow: coral until a theme is picked, then the theme colour.
+            glow(alpha) {
+                const hex = this.accent();
+                const n = parseInt(hex.slice(1), 16);
+                return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+            },
+            sar(v) { return AR ? `${num.format(v)} ر.س` : `${num.format(v)} SAR`; },
+            sarRange(p) { return `${num.format(p.min)} – ${this.sar(p.max)}`; },
+            price(it) {
+                const r = cfg.ranges.find(r => r.key === this.guestsRange);
+                const f = it.perGuests ? (r?.factor ?? 1) : 1;
+                const round = (n) => Math.round((n * f) / 50) * 50;
+                return { min: round(it.price[0]), max: round(it.price[1]) };
+            },
+            estimate() {
+                return cfg.items.filter(i => this.items.includes(i.key)).reduce((acc, i) => {
+                    const p = this.price(i);
+                    return { min: acc.min + p.min, max: acc.max + p.max };
+                }, { min: 0, max: 0 });
+            },
+            itemImage(it) {
+                return `${cfg.imgBase}/build/${this.theme ? this.theme + '/' : ''}${it.image}.webp`;
+            },
+            longDate(key, withWeekday) {
+                if (!key) return '';
+                const [y, m, d] = key.split('-').map(Number);
+                return longFmt(withWeekday).format(new Date(Date.UTC(y, m - 1, d)));
+            },
+            scrollTop() { window.scrollTo({ top: 0 }); },
+
+            // ── calendar ──
+            monthDate() { return new Date(Date.UTC(ty, tm - 1 + this.monthOffset, 1)); },
+            monthLabel() {
+                return new Intl.DateTimeFormat(AR ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(this.monthDate());
+            },
+            monthDays() {
+                const first = this.monthDate();
+                const y = first.getUTCFullYear(), m = first.getUTCMonth();
+                const count = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+                const cells = Array(first.getUTCDay()).fill(null);
+                for (let d = 1; d <= count; d++) {
+                    const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    cells.push({ day: d, key, past: key < todayKey, today: key === todayKey });
+                }
+                return cells;
+            },
+
+            // ── flow ──
             pickType(key) {
                 this.type = key;
+                this.phase = 'steps';
+                this.stepIndex = 0;
                 window.calmTrack?.('occasion', 'type', { type: key });
-                if (key === 'other') this.$nextTick(() => this.$refs.typeOther?.focus());
+                this.scrollTop();
             },
-
-            toggleNeed(key) {
-                const i = this.needs.indexOf(key);
-                if (i === -1) this.needs.push(key);
-                else this.needs.splice(i, 1);
+            canNext() {
+                return { theme: !!this.theme, venue: !!this.venue, guests: !!this.guestsRange, date: !!this.date }[this.step];
             },
-
-            /** Steps 2 and 4 are optional, so they're always passable. */
-            stepValid() {
-                if (this.step === 1) return this.type !== null && (this.type !== 'other' || this.typeOther.trim() !== '');
-                if (this.step === 3) return parseInt(this.guests || '0', 10) >= 1;
-                return true;
-            },
-
             back() {
-                if (this.step === 1) { window.location.href = cfg.homeUrl; return; }
-                this.step--;
+                if (this.stepIndex > 0) { this.stepIndex--; return; }
+                this.phase = 'types';
+                this.type = null;
             },
-
             next() {
-                if (!this.stepValid() || this.submitting) return;
-
-                if (this.step < 4) {
-                    // Report each answer as the guest leaves the step that
-                    // captured it — that's the point they committed to it.
-                    if (this.step === 2) window.calmTrack?.('occasion', 'needs', { needs: [...this.needs] });
-                    if (this.step === 3) window.calmTrack?.('occasion', 'guests', { range: window.calmGuestsRange?.(this.guests) });
-
-                    this.step++;
-                    // Steps that open on a text field focus it, except notes —
-                    // that one sits under a choice the guest makes first.
-                    if (this.step === 3) this.$nextTick(() => this.$refs.guests?.focus());
+                if (!this.canNext()) return;
+                if (this.stepIndex < this.STEPS.length - 1) {
+                    this.stepIndex++;
+                    this.scrollTop();
                     return;
                 }
-
-                this.submit();
+                this.build();
             },
-
+            build() {
+                this.phase = 'building';
+                this.stage = 0;
+                this.scrollTop();
+                const tick = () => {
+                    if (this.stage < cfg.stages.length - 1) {
+                        this.stage++;
+                        setTimeout(tick, STAGE_MS);
+                    } else {
+                        this.phase = 'result';
+                        this.scrollTop();
+                    }
+                };
+                setTimeout(tick, STAGE_MS + 320);
+            },
+            toggleItem(key) {
+                const i = this.items.indexOf(key);
+                if (i === -1) this.items.push(key); else this.items.splice(i, 1);
+                // Keep config order so the payload matches the app's.
+                this.items = cfg.items.map(x => x.key).filter(k => this.items.includes(k));
+            },
+            summaryRows() {
+                const range = cfg.ranges.find(r => r.key === this.guestsRange);
+                return [
+                    { label: AR ? 'المناسبة' : 'Occasion', value: this.occasion?.label ?? '—' },
+                    { label: AR ? 'التاريخ' : 'Date', value: this.date ? this.longDate(this.date, false) : '—' },
+                    { label: AR ? 'عدد الضيوف' : 'Guests', value: range?.label ?? '—' },
+                    { label: AR ? 'ثيم الألوان' : 'Colour theme', value: this.themeObj()?.label ?? '—' },
+                    { label: AR ? 'مقترحات المناسبة' : 'Occasion suggestions', value: cfg.items.filter(i => this.items.includes(i.key)).map(i => i.label).join('، ') },
+                ];
+            },
+            snapshot(extra = {}) {
+                return JSON.stringify(Object.assign({
+                    phase: this.phase, type: this.type, stepIndex: this.stepIndex, theme: this.theme,
+                    venue: this.venue, guestsRange: this.guestsRange, date: this.date,
+                    items: [...this.items], monthOffset: this.monthOffset,
+                }, extra));
+            },
             payload() {
+                const range = cfg.ranges.find(r => r.key === this.guestsRange);
+                const est = this.estimate();
                 return {
                     occasion_type: this.type,
-                    occasion_type_other: this.type === 'other' ? this.typeOther.trim() : null,
-                    // Spread: Alpine's reactive proxy serialises as {"0": …}.
-                    needs: [...this.needs],
-                    needs_other: this.needs.includes('other') && this.needsOther.trim() !== '' ? this.needsOther.trim() : null,
-                    guests: parseInt(this.guests || '0', 10),
-                    venue_status: this.venueStatus,
-                    notes: this.notes.trim() !== '' ? this.notes.trim() : null,
+                    needs: [],
+                    guests: range?.min ?? 1,
+                    venue_status: this.venue,
+                    color_theme: this.theme,
+                    event_date: this.date,
+                    items: [...this.items],
+                    estimate_min: est.min,
+                    estimate_max: est.max,
                 };
             },
+            retryMessage() {
+                return AR ? 'تعذّر فتح صفحة الدفع حالياً، حاول مرة ثانية.' : "Couldn't open the payment page right now, please try again.";
+            },
 
-            async submit() {
+            async pay() {
                 if (this.submitting) return;
+                this.error = '';
 
-                // Signed out: park the answers, sign in, resume on reload.
+                // Signed out: park the flow, sign in, resume here on reload.
                 if (!cfg.authed) {
-                    sessionStorage.setItem(STASH, JSON.stringify({
-                        step: this.step, type: this.type, typeOther: this.typeOther,
-                        needs: [...this.needs], needsOther: this.needsOther,
-                        guests: this.guests, venueStatus: this.venueStatus, notes: this.notes,
-                    }));
-                    // `reason` swaps the modal's welcome copy for "One last step —
-                    // sign in to submit your occasion request and track it."
+                    sessionStorage.setItem(STASH, this.snapshot({ payPending: true }));
                     window.dispatchEvent(new CustomEvent('calm-open-login', { detail: { reason: 'occasion' } }));
                     return;
                 }
 
                 this.submitting = true;
-                this.error = '';
-
+                // The request is created once; later taps (back from Moyasar) only
+                // ask for a fresh page — unless the answers changed since.
+                const sig = JSON.stringify(this.payload());
+                const reuse = this.created && this.created.sig === sig ? this.created.id : null;
+                const url = reuse ? cfg.payUrl.replace('__ID__', reuse) : cfg.storeUrl;
                 try {
-                    const res = await fetch('/api/occasion-requests', {
+                    const res = await fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
                         credentials: 'same-origin',
-                        body: JSON.stringify(this.payload()),
+                        body: reuse ? '{}' : sig,
                     });
+                    const body = await res.json().catch(() => ({}));
 
+                    if (res.status === 401) {
+                        sessionStorage.setItem(STASH, this.snapshot({ payPending: true }));
+                        window.dispatchEvent(new CustomEvent('calm-open-login', { detail: { reason: 'occasion' } }));
+                        this.submitting = false;
+                        return;
+                    }
                     if (!res.ok) {
-                        const body = await res.json().catch(() => ({}));
-                        const first = body?.data?.errors ? Object.values(body.data.errors)[0]?.[0] : null;
-                        this.error = first || (cfg.isRtl
-                            ? 'تعذّر إرسال الطلب، حاول مرة أخرى.'
-                            : 'We could not send your request. Please try again.');
+                        // A stale id (deleted / someone else's) → start a fresh request next tap.
+                        if (reuse && (res.status === 403 || res.status === 404)) {
+                            this.created = null;
+                            sessionStorage.removeItem(CREATED);
+                        }
+                        const errs = body?.data?.errors || body?.errors;
+                        const first = errs ? Object.values(errs)[0]?.[0] : null;
+                        this.error = (res.status === 422 && first) ? first : this.retryMessage();
                         this.submitting = false;
                         return;
                     }
 
-                    // has_notes, never the notes themselves — free text is the
-                    // one field a guest could put a phone number in.
-                    window.calmTrack?.('occasion', 'submit', {
-                        occasion_type: this.type,
-                        needs: [...this.needs],
-                        guests: parseInt(this.guests || '0', 10),
-                        guests_range: window.calmGuestsRange?.(this.guests),
-                        venue_status: this.venueStatus,
-                        has_notes: this.notes.trim() !== '',
-                    });
+                    if (!reuse) {
+                        window.calmTrack?.('occasion', 'submit', {
+                            occasion_type: this.type, color_theme: this.theme, guests_range: this.guestsRange,
+                            venue_status: this.venue, event_date: this.date, items: this.items.join(','),
+                        });
+                    }
+                    if (body.request?.id) {
+                        this.created = { id: body.request.id, sig };
+                        sessionStorage.setItem(CREATED, JSON.stringify(this.created));
+                    }
 
-                    this.done = true;
-                    window.scrollTo({ top: 0 });
+                    const status = body.request?.payment_status;
+                    if (status === 'deposit_paid' || status === 'fully_paid') {
+                        this.clearStash();
+                        window.location.href = body.status_url;
+                        return;
+                    }
+                    if (body.payment_url) {
+                        // Keep the flow so browser-back from Moyasar lands on this
+                        // deposit screen with everything still filled in.
+                        sessionStorage.setItem(STASH, this.snapshot({ phase: 'deposit' }));
+                        window.location.href = body.payment_url;
+                        return;
+                    }
+                    this.error = this.retryMessage();
                 } catch (e) {
-                    this.error = cfg.isRtl
-                        ? 'تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.'
-                        : 'Check your connection and try again.';
+                    this.error = AR ? 'تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.' : 'Check your connection and try again.';
                 }
-
                 this.submitting = false;
+            },
+            clearStash() {
+                sessionStorage.removeItem(STASH);
+                sessionStorage.removeItem(CREATED);
             },
         };
     }

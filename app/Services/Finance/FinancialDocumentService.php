@@ -6,8 +6,10 @@ namespace App\Services\Finance;
 
 use App\Models\Booking;
 use App\Models\FinancialDocument;
+use App\Models\OccasionRequest;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -324,7 +326,7 @@ final class FinancialDocumentService
      *
      * @return LengthAwarePaginator<int, FinancialDocument>
      */
-    public function forUser(User $user, ?string $bookingId = null, ?int $perPage = null): LengthAwarePaginator
+    public function forUser(User $user, ?string $bookingId = null, ?int $perPage = null, ?string $occasionRequestId = null): LengthAwarePaginator
     {
         return FinancialDocument::query()
             ->where('buyer_id', $user->id)
@@ -338,18 +340,72 @@ final class FinancialDocumentService
             ->when($bookingId !== null, fn ($query) => $query
                 ->where('source_type', 'booking')
                 ->where('source_id', $bookingId))
+            ->when($occasionRequestId !== null, fn ($query) => $query
+                ->where('source_type', 'occasion_request')
+                ->where('source_id', $occasionRequestId))
             ->with('source')
             ->latest('issued_at')
             ->paginate($perPage ?? config('pagination.per_page'))
             ->withQueryString();
     }
 
+    /**
+     * Receipt for an occasion deposit (عربون) paid through Moyasar. Not a tax
+     * invoice: the event's final price is agreed and settled outside the app.
+     * Issued locally only — Qoyod sync covers bookings, so this never waits on
+     * a provider and is never left pending.
+     */
+    public function occasionDepositReceipt(OccasionRequest $request): FinancialDocument
+    {
+        return $this->idempotent($request, FinancialDocument::OCCASION_DEPOSIT_RECEIPT, function () use ($request): FinancialDocument {
+            return FinancialDocument::query()->create([
+                'source_type' => $request->getMorphClass(),
+                'source_id' => $request->id,
+                'document_type' => FinancialDocument::TYPE_RECEIPT,
+                'document_subtype' => FinancialDocument::OCCASION_DEPOSIT_RECEIPT,
+                'seller_type' => 'calm',
+                'buyer_type' => 'guest',
+                'buyer_id' => $request->user_id,
+                'direction' => 'inbound',
+                'status' => FinancialDocument::STATUS_ISSUED,
+                'is_tax_document' => false,
+                'subtotal_amount' => (int) $request->deposit_amount,
+                'vat_amount' => 0,
+                'total_amount' => (int) $request->deposit_amount,
+                'issued_at' => now(),
+            ]);
+        });
+    }
+
+    /** The matching refund receipt when an admin refunds the deposit. */
+    public function occasionDepositRefund(OccasionRequest $request): FinancialDocument
+    {
+        return $this->idempotent($request, FinancialDocument::OCCASION_DEPOSIT_REFUND, function () use ($request): FinancialDocument {
+            return FinancialDocument::query()->create([
+                'source_type' => $request->getMorphClass(),
+                'source_id' => $request->id,
+                'document_type' => FinancialDocument::TYPE_RECEIPT,
+                'document_subtype' => FinancialDocument::OCCASION_DEPOSIT_REFUND,
+                'seller_type' => 'calm',
+                'buyer_type' => 'guest',
+                'buyer_id' => $request->user_id,
+                'direction' => 'outbound',
+                'status' => FinancialDocument::STATUS_ISSUED,
+                'is_tax_document' => false,
+                'subtotal_amount' => (int) $request->deposit_amount,
+                'vat_amount' => 0,
+                'total_amount' => (int) $request->deposit_amount,
+                'issued_at' => now(),
+            ]);
+        });
+    }
+
     /** Return-the-existing-or-create — the (source, subtype) idempotency rule. */
-    private function idempotent(Booking $booking, string $subtype, callable $create): FinancialDocument
+    private function idempotent(Model $source, string $subtype, callable $create): FinancialDocument
     {
         $existing = FinancialDocument::query()
-            ->where('source_type', 'booking')
-            ->where('source_id', $booking->id)
+            ->where('source_type', $source->getMorphClass())
+            ->where('source_id', $source->getKey())
             ->where('document_subtype', $subtype)
             ->first();
 

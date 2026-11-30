@@ -37,6 +37,8 @@ class FinanceDocumentResource extends JsonResource
             'vat_amount' => $this->vat_amount,
             'total_amount' => $this->total_amount,
             'booking_reference' => $booking?->reference,
+            // Set on occasion deposit receipts; null for booking documents.
+            'occasion_request_id' => $this->source_type === 'occasion_request' ? $this->source_id : null,
             'issued_at' => $this->issued_at?->toIso8601String(),
             // Only Qoyod-synced tax documents have a fetchable PDF.
             'has_pdf' => $this->external_document_id !== null,
