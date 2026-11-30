@@ -472,3 +472,14 @@ it('reopens the payment page after the guest closed it (cancels the old invoice 
     Http::assertSent(fn (HttpRequest $r): bool => $r->method() === 'PUT'
         && str_ends_with($r->url(), 'invoices/inv_occ/cancel'));
 });
+
+it('shows an unpaid request to the guest as awaiting its deposit, not as new', function (): void {
+    fakeDepositMoyasar('initiated');
+    $user = User::factory()->create();
+    awaitingDeposit($user);
+
+    $this->actingAs($user, 'api')->getJson('/api/occasion-requests')
+        ->assertOk()
+        ->assertJsonPath('data.items.0.status', 'new')
+        ->assertJsonPath('data.items.0.status_label', OccasionPaymentStatus::AwaitingDeposit->label(true));
+});
