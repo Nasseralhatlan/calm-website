@@ -93,7 +93,7 @@ final class MoyasarGateway
      */
     public function cancelInvoice(string $invoiceId): MoyasarInvoice
     {
-        $response = $this->client()->post($this->baseUrl."invoices/{$invoiceId}/cancel");
+        $response = $this->client()->put($this->baseUrl."invoices/{$invoiceId}/cancel");
 
         if (! $response->successful()) {
             Log::warning('Moyasar invoice cancel failed', ['invoice' => $invoiceId, 'status' => $response->status()]);

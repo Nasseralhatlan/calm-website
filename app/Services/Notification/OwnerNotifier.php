@@ -75,6 +75,24 @@ final class OwnerNotifier
         ]);
     }
 
+    /** A guest paid an occasion deposit — the app promised contact within 24 hours. */
+    public function occasionDepositPaid(OccasionRequest $request): void
+    {
+        $this->send('💰 Occasion deposit paid — '.$request->occasion_type, [
+            'A guest paid the occasion deposit. The app promised them contact within 24 hours.',
+            'Deposit: SR '.number_format(((int) $request->deposit_amount) / 100, 2),
+            'Occasion: '.$request->occasion_type,
+            'Event date: '.($request->event_date?->toDateString() ?? '—'),
+            'Theme: '.($request->color_theme ?? '—'),
+            'Items: '.(($request->items ?? []) === [] ? '—' : implode(', ', $request->items)),
+            'Estimate: '.($request->estimate_min_sar !== null
+                ? 'SR '.$request->estimate_min_sar.'–'.$request->estimate_max_sar
+                : '—'),
+            'Guest: '.($request->user?->name ?? '—').' ('.($request->user?->phone ?? '—').')',
+            'Request ID: '.$request->id,
+        ]);
+    }
+
     /**
      * @param  list<string>  $lines
      */

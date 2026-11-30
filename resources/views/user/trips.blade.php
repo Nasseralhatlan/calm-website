@@ -49,6 +49,21 @@
                                           :style="occStatusStyle(o.status)" x-text="o.status_label"></span>
                                 </span>
                                 <span class="truncate {{ $fa }}" style="font-size: 13px; color: #AAAAAA;" x-text="occMeta(o)"></span>
+                                {{-- Deposit: unpaid → pay now (same request, fresh Moyasar page);
+                                     otherwise its payment stage. --}}
+                                <span x-show="o.payment_status" class="flex items-center justify-between" style="gap: 8px; margin-top: 4px;">
+                                    <span class="{{ $fa }}" style="font-size: 12.5px; font-weight: 500;"
+                                          :style="o.payment_status === 'awaiting_deposit' ? 'color: #B45309;' : 'color: #2E7D4F;'"
+                                          x-text="o.payment_status_label"></span>
+                                    <button type="button" x-show="o.payment_status === 'awaiting_deposit'" @click="payOccasion(o)"
+                                            :disabled="payingId === o.id"
+                                            class="calm-press shrink-0 inline-flex items-center font-bold text-white {{ $fa }}"
+                                            style="font-size: 12.5px; padding: 7px 14px; border-radius: 999px; background: #111; gap: 6px;">
+                                        <svg x-show="payingId === o.id" class="calm-spinner" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M22 12a10 10 0 0 1-10 10"/></svg>
+                                        <span>{{ $isRtl ? 'ادفع العربون' : 'Pay deposit' }}</span>
+                                    </button>
+                                </span>
+                                <span x-show="payError && payErrorId === o.id" x-cloak class="{{ $fa }}" style="font-size: 12.5px; color: #C62828;" x-text="payError"></span>
                             </span>
                         </div>
                     </template>
@@ -133,6 +148,32 @@
             return {
                 items: [], page: 1, hasMore: false, loading: false, error: false,
                 occasions: [],
+                payingId: null, payError: '', payErrorId: null,
+
+                // A fresh Moyasar page for an unpaid deposit; Moyasar returns
+                // the payer to the request's status page.
+                async payOccasion(o) {
+                    if (this.payingId) return;
+                    this.payingId = o.id;
+                    this.payError = '';
+                    try {
+                        const res = await fetch(@js(route('occasions.pay', ['occasionRequest' => '__ID__'])).replace('__ID__', o.id), {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', Accept: 'application/json',
+                                       'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+                            credentials: 'same-origin',
+                            body: '{}',
+                        });
+                        const body = await res.json().catch(() => ({}));
+                        if (res.ok && body.payment_url) { window.location.href = body.payment_url; return; }
+                        if (res.ok || res.status === 422) { await this.loadOccasions(); this.payingId = null; return; } // paid meanwhile
+                        this.payError = AR ? 'تعذّر فتح صفحة الدفع حالياً، حاول مرة ثانية.' : "Couldn't open the payment page right now, please try again.";
+                    } catch (e) {
+                        this.payError = AR ? 'تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.' : 'Check your connection and try again.';
+                    }
+                    this.payErrorId = o.id;
+                    this.payingId = null;
+                },
 
                 async loadOccasions() {
                     try {
@@ -164,6 +205,12 @@
                     const d = o.details || {};
                     const parts = [];
                     if (d.guests) parts.push(d.guests + (AR ? ' ضيف' : ' guests'));
+                    if (o.event_date) {
+                        const [y, m, dd] = o.event_date.split('-').map(Number);
+                        parts.push(new Intl.DateTimeFormat(AR ? 'ar-SA-u-ca-gregory-nu-latn' : 'en', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+                            .format(new Date(Date.UTC(y, m - 1, dd))));
+                        return parts.join(' · ');
+                    }
                     if (o.created_at) {
                         parts.push(new Intl.DateTimeFormat(AR ? 'ar-SA-u-ca-gregory' : 'en', { day: 'numeric', month: 'long' })
                             .format(new Date(o.created_at)));

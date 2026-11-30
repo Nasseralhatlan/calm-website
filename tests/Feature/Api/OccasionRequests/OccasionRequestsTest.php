@@ -7,6 +7,7 @@ use App\Mail\OwnerAlert;
 use App\Models\OccasionRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 
 uses(RefreshDatabase::class);
@@ -14,6 +15,14 @@ uses(RefreshDatabase::class);
 beforeEach(function (): void {
     Mail::fake();
     config()->set('owner.emails', ['events@calmapp.co']);
+    // Creating a request opens a Moyasar deposit page; never call it for real.
+    Http::fake([
+        'api.moyasar.com/v1/invoices' => Http::response([
+            'id' => 'inv_occ', 'status' => 'initiated', 'amount' => 40000,
+            'url' => 'https://checkout.moyasar.com/invoices/inv_occ', 'metadata' => [],
+        ]),
+        '*' => Http::response([], 200),
+    ]);
 });
 
 it('records an occasion request and alerts the events team', function (): void {

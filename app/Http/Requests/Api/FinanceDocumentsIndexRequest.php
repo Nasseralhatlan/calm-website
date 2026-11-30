@@ -24,12 +24,20 @@ class FinanceDocumentsIndexRequest extends FormRequest
     {
         return [
             'booking_id' => ['sometimes', 'uuid'],
+            'occasion_request_id' => ['sometimes', 'uuid'],
         ];
     }
 
     public function bookingId(): ?string
     {
         $id = $this->string('booking_id')->toString();
+
+        return $id !== '' ? $id : null;
+    }
+
+    public function occasionRequestId(): ?string
+    {
+        $id = $this->string('occasion_request_id')->toString();
 
         return $id !== '' ? $id : null;
     }

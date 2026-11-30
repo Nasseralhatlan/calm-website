@@ -31,6 +31,10 @@ class FinancialDocument extends Model
 
     public const TYPE_VOUCHER = 'voucher';
 
+    // A plain payment receipt the payer sees in their documents list — not a
+    // tax invoice and not an internal Qoyod voucher.
+    public const TYPE_RECEIPT = 'receipt';
+
     // document_subtype (v1 set)
     public const GUEST_BOOKING_INVOICE = 'guest_booking_invoice';
 
@@ -56,6 +60,12 @@ class FinancialDocument extends Model
     // refund voucher it nets to zero — the clearing account then matches the
     // bank statement line-by-line. (Case C gets this leg via invoice_payments.)
     public const GUEST_PAYMENT_RECEIPT = 'guest_payment_receipt';
+
+    // Occasion deposit (عربون) paid through Moyasar, and its refund. Source is
+    // the occasion request ('occasion_request' in the morph map).
+    public const OCCASION_DEPOSIT_RECEIPT = 'occasion_deposit_receipt';
+
+    public const OCCASION_DEPOSIT_REFUND = 'occasion_deposit_refund';
 
     // status
     public const STATUS_DRAFT = 'draft';
@@ -101,7 +111,7 @@ class FinancialDocument extends Model
         return $this->hasMany(FinancialDocumentLine::class)->orderBy('created_at');
     }
 
-    /** The business record this document belongs to (booking, later more). */
+    /** The business record this document belongs to (booking or occasion request). */
     public function source(): MorphTo
     {
         return $this->morphTo();
