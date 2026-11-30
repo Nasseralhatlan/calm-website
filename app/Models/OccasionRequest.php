@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Enums\OccasionPaymentStatus;
 use App\Enums\OccasionRequestStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -73,6 +74,20 @@ class OccasionRequest extends Model
     public function detail(string $key): mixed
     {
         return $this->details[$key] ?? null;
+    }
+
+    /**
+     * Requests the events team works on: the deposit is paid (or settled
+     * past it), or it predates deposits. Occasions are a paid service, so an
+     * unpaid request isn't processed at all.
+     *
+     * @param  Builder<OccasionRequest>  $query
+     */
+    public function scopeProcessable(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q
+            ->whereNull('payment_status')
+            ->orWhere('payment_status', '!=', OccasionPaymentStatus::AwaitingDeposit->value));
     }
 
     public function isAwaitingDeposit(): bool

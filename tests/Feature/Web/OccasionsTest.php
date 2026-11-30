@@ -99,6 +99,47 @@ describe('admin queue', function (): void {
             ->assertDontSee('زواج', false);
     });
 
+    it('hides unpaid requests from the team — occasions are a paid service', function (): void {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $guest = User::factory()->create(['name' => 'Unpaid Guest']);
+        $payer = User::factory()->create(['name' => 'Paid Guest']);
+
+        OccasionRequest::create([
+            'user_id' => $guest->id, 'occasion_type' => 'birthday', 'details' => ['guests' => 20],
+            'status' => OccasionRequestStatus::New, 'payment_status' => OccasionPaymentStatus::AwaitingDeposit, 'deposit_amount' => 40000,
+        ]);
+        OccasionRequest::create([
+            'user_id' => $payer->id, 'occasion_type' => 'graduation', 'details' => ['guests' => 40],
+            'status' => OccasionRequestStatus::New, 'payment_status' => OccasionPaymentStatus::DepositPaid, 'deposit_amount' => 40000,
+        ]);
+
+        $this->actingAs($admin, 'api')
+            ->get('/admin/occasion-requests')
+            ->assertOk()
+            ->assertSee('Paid Guest')
+            ->assertDontSee('Unpaid Guest');
+
+        // Not even when asking for them explicitly.
+        $this->actingAs($admin, 'api')
+            ->get('/admin/occasion-requests?payment=awaiting_deposit')
+            ->assertOk()
+            ->assertDontSee('Unpaid Guest');
+    });
+
+    it('will not move an unpaid request along the pipeline', function (): void {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $request = OccasionRequest::create([
+            'user_id' => User::factory()->create()->id, 'occasion_type' => 'birthday', 'details' => ['guests' => 20],
+            'status' => OccasionRequestStatus::New, 'payment_status' => OccasionPaymentStatus::AwaitingDeposit, 'deposit_amount' => 40000,
+        ]);
+
+        $this->actingAs($admin, 'api')
+            ->post("/admin/occasion-requests/{$request->id}/status", ['status' => 'ongoing'])
+            ->assertSessionHasErrors('status');
+
+        expect($request->fresh()->status)->toBe(OccasionRequestStatus::New);
+    });
+
     it('keeps the queue away from non-admins', function (): void {
         $this->actingAs(User::factory()->create(), 'api')
             ->get('/admin/occasion-requests')

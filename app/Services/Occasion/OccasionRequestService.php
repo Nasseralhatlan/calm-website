@@ -8,8 +8,8 @@ use App\Enums\OccasionPaymentStatus;
 use App\Enums\OccasionRequestStatus;
 use App\Models\OccasionRequest;
 use App\Models\User;
-use App\Services\Notification\OwnerNotifier;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Occasion leads: capture one, list a guest's own, and let the events team work
@@ -19,7 +19,6 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 final class OccasionRequestService
 {
     public function __construct(
-        private readonly OwnerNotifier $owner,
         private readonly OccasionDepositService $deposits,
     ) {}
 
@@ -45,9 +44,8 @@ final class OccasionRequestService
             'deposit_amount' => $this->deposits->configuredDepositMinor(),
         ]);
 
-        // Fire-and-forget: OwnerNotifier swallows its own failures, so a mail
-        // hiccup never costs us the lead.
-        $this->owner->occasionRequested($request->fresh('user') ?? $request);
+        // No team alert here: occasions are a paid service, so the team hears
+        // about a request only once its deposit is paid (OccasionDepositService).
 
         return $this->deposits->start($request, $returnUrls ? $returnUrls($request) : null);
     }
@@ -71,6 +69,8 @@ final class OccasionRequestService
     {
         return OccasionRequest::query()
             ->with('user:id,name,phone')
+            // Unpaid requests aren't processed — the team never sees them.
+            ->processable()
             ->when($status !== null, fn ($q) => $q->where('status', $status))
             ->when($paymentStatus !== null, fn ($q) => $q->where('payment_status', $paymentStatus))
             ->when($search !== null, fn ($q) => $q->whereHas(
@@ -82,9 +82,15 @@ final class OccasionRequestService
             ->withQueryString();
     }
 
-    /** Move a lead along the pipeline. */
+    /** Move a lead along the pipeline. Only once its deposit is paid. */
     public function updateStatus(OccasionRequest $request, OccasionRequestStatus $status): OccasionRequest
     {
+        if ($request->isAwaitingDeposit()) {
+            throw ValidationException::withMessages([
+                'status' => __('This request has not paid its deposit yet, so it cannot be processed.'),
+            ]);
+        }
+
         $request->update(['status' => $status]);
 
         return $request;

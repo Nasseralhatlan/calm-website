@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Enums\OccasionRequestStatus;
-use App\Mail\OwnerAlert;
 use App\Models\OccasionRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -25,7 +24,7 @@ beforeEach(function (): void {
     ]);
 });
 
-it('records an occasion request and alerts the events team', function (): void {
+it('records an occasion request without alerting the team until the deposit is paid', function (): void {
     $user = User::factory()->create();
 
     $this->actingAs($user, 'api')
@@ -49,7 +48,8 @@ it('records an occasion request and alerts the events team', function (): void {
         ->and($request->details['needs'])->toBe(['coffee', 'styling'])
         ->and($request->details['notes'])->toBe('Outdoor if possible');
 
-    Mail::assertQueued(OwnerAlert::class);
+    // A paid service: the team hears about it only once the deposit is paid.
+    Mail::assertNothingQueued();
 });
 
 it('keeps the free text when the occasion type is other', function (): void {
